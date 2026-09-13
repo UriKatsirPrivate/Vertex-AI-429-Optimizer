@@ -6,7 +6,7 @@ Teams scaling a GenAI application meet the same error: **HTTP 429 (Resource Exha
 
 That's the idea behind the **429 Optimizer**, an open-source tool I built: instead of a human rediscovering these patterns at 3 a.m., an LLM acting as a Google Cloud AI architect applies the whole playbook at once, to *your* prompt and *your* code, and explains every decision, including the strategies it decided not to use.
 
-Readers of my [Prompt Optimizer article](https://github.com/UriKatsirPrivate/genai-packages/blob/main/prompt-optimizer-8/articles/prompt-optimizer-from-first-principles.md) will notice the architecture went the other direction. That project is a four-agent pipeline with structured output and a revision loop. This one is a React page and a single Gemini call. There is no backend at all. The entire orchestration layer is a 25-line regex parser that splits one streamed response into tabs. The intelligence lives in one place: the system prompt.
+Readers of my [Prompt Optimizer article](https://github.com/UriKatsirPrivate/prompt-optimizer-8/blob/main/articles/prompt-optimizer-from-first-principles.md) will notice the architecture went the other direction. That project is a four-agent pipeline with structured output and a revision loop. This one is a React page and a single Gemini call. There is no backend at all. The entire orchestration layer is a 25-line regex parser that splits one streamed response into tabs. The intelligence lives in one place: the system prompt.
 
 ## First Principles: What a 429 Is
 
