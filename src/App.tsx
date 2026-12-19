@@ -76,7 +76,7 @@ export default function App() {
   const [initialCode, setInitialCode] = useState(CODE_WITH_CONTEXT);
 
   const [history, setHistory] = useState<ChatContent[]>([]);
-  const [selectedModel, setSelectedModel] = useState('gemini-3.8-flash');
+  const [selectedModel, setSelectedModel] = useState('gemini-helium');
   const [activeTab, setActiveTab] = useState<'prompt' | 'code' | 'report' | 'skill' | 'integration' | 'tips'>('prompt');
   const [fullscreenTab, setFullscreenTab] = useState<'prompt' | 'code' | 'report' | 'skill' | 'integration' | 'tips' | null>(null);
   const [artifacts, setArtifacts] = useState({ prompt: '', code: '', report: '', requirements: '', skill: '' });
@@ -259,7 +259,7 @@ Please ensure the generated code and report strictly follow these configuration 
             disabled={messages.length > 0}
             className="w-full bg-gray-800 text-gray-200 text-sm rounded-md px-3 py-2 border border-gray-700 focus:outline-none focus:border-blue-500 disabled:opacity-50 transition-colors"
           >
-            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+            <option value="gemini-helium">gemini-helium</option>
           </select>
           {messages.length > 0 && (
             <p className="text-[10px] text-gray-500 mt-1">Reset chat to change model.</p>

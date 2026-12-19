@@ -12,7 +12,7 @@ The optimizer aggressively applies the following strategies to your code:
 
 1. **Smart Retries**: Implements exponential backoff with jitter using libraries like `tenacity` to gracefully handle transient errors without overwhelming the API.
 2. **Global Model Routing**: Sets up regional failover loops to route traffic to alternative geographic regions when the primary region is exhausted.
-3. **Model Fallback**: Automatically degrades to a faster, higher-capacity model (e.g., from `gemini-3.1-pro-preview` to `gemini-3-flash-preview`) during severe rate limiting.
+3. **Model Fallback**: Automatically degrades to a faster, higher-capacity model (e.g., from `gemini-helium` to `gemini-4-hydrogen`) during severe rate limiting.
 4. **Context Caching**: Optimizes large document processing by implementing the Gemini Context Caching API (for payloads > 1024 tokens), significantly reducing token consumption and processing time.
 5. **Traffic Shaping**: Adds concurrency controls and rate limiters to smooth out traffic spikes.
 6. **Prompt Hygiene**: Refines prompts to be more token-efficient.
