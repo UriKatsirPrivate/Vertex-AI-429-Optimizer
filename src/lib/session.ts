@@ -149,14 +149,42 @@ function parseHistory(value: unknown): ChatContent[] | undefined {
     }
 
     if (parts.length === 0) {
+      if (
+        item.role === 'model' &&
+        parsed.length > 0 &&
+        parsed[parsed.length - 1].role === 'user'
+      ) {
+        parsed.pop();
+      }
       continue;
     }
 
     if (item.role === 'model' && parts.every((part) => part.text.trim().length === 0)) {
+      if (parsed.length > 0 && parsed[parsed.length - 1].role === 'user') {
+        parsed.pop();
+      }
       continue;
     }
 
-    parsed.push({ role: item.role, parts });
+    if (item.role === 'model') {
+      // Never start with a model turn or emit consecutive model turns
+      if (parsed.length === 0 || parsed[parsed.length - 1].role !== 'user') {
+        continue;
+      }
+      parsed.push({ role: 'model', parts });
+    } else {
+      // Replace any unpaired preceding user turn so consecutive user turns cannot occur
+      if (parsed.length > 0 && parsed[parsed.length - 1].role === 'user') {
+        parsed[parsed.length - 1] = { role: 'user', parts };
+      } else {
+        parsed.push({ role: 'user', parts });
+      }
+    }
+  }
+
+  // Drop any dangling trailing user turn so the next user message never creates consecutive user turns
+  if (parsed.length > 0 && parsed[parsed.length - 1].role === 'user') {
+    parsed.pop();
   }
 
   return parsed;

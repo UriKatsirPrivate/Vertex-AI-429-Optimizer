@@ -156,4 +156,142 @@ describe('session persistence', () => {
     expect(loadSessionState()).toBeNull();
     expect(() => clearSessionState()).not.toThrow();
   });
+
+  it('handles mixed valid/invalid messages and strips malformed retryRequest and submittedInputs', () => {
+    const validInputs = {
+      prompt: 'p',
+      code: 'c',
+      enableModelFallback: true,
+      enableRegionalRouting: false,
+    };
+
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        messages: [
+          null,
+          'not-an-object',
+          { id: 123, role: 'user', text: 'bad id' },
+          { id: 'bad-role', role: 'system', text: 'bad role' },
+          { id: 'bad-text', role: 'user', text: 42 },
+          {
+            id: 'u1',
+            role: 'user',
+            text: 'valid user',
+            displayText: 999,
+            submittedInputs: { prompt: 'missing fields' },
+            retryRequest: { textToSend: 123 },
+          },
+          {
+            id: 'm1',
+            role: 'model',
+            text: 'Error occurred',
+            isError: true,
+            submittedInputs: validInputs,
+            retryRequest: {
+              textToSend: 'retry me',
+              textToDisplay: 'Retry',
+              submittedInputs: { prompt: 123 },
+            },
+          },
+          {
+            id: 'm2',
+            role: 'model',
+            text: 'Valid with full retry',
+            retryRequest: {
+              textToSend: 'retry full',
+              submittedInputs: validInputs,
+            },
+          },
+        ],
+      })
+    );
+
+    const loaded = loadSessionState();
+    expect(loaded?.messages).toEqual([
+      { id: 'u1', role: 'user', text: 'valid user' },
+      {
+        id: 'm1',
+        role: 'model',
+        text: 'Error occurred',
+        isError: true,
+        submittedInputs: validInputs,
+        retryRequest: {
+          textToSend: 'retry me',
+          textToDisplay: 'Retry',
+        },
+      },
+      {
+        id: 'm2',
+        role: 'model',
+        text: 'Valid with full retry',
+        retryRequest: {
+          textToSend: 'retry full',
+          submittedInputs: validInputs,
+        },
+      },
+    ]);
+  });
+
+  it('drops the paired preceding user turn when stripping an empty model turn in history', () => {
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        history: [
+          { role: 'user', parts: [{ text: 'first prompt' }] },
+          { role: 'model', parts: [{ text: 'first reply' }] },
+          { role: 'user', parts: [{ text: 'interrupted prompt' }] },
+          { role: 'model', parts: [{ text: '   \n\t ' }] },
+        ],
+      })
+    );
+
+    const loaded = loadSessionState();
+    expect(loaded?.history).toEqual([
+      { role: 'user', parts: [{ text: 'first prompt' }] },
+      { role: 'model', parts: [{ text: 'first reply' }] },
+    ]);
+  });
+
+  it('normalizes alternating user/model history turns and filters malformed history items', () => {
+    storage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        history: [
+          null,
+          { role: 'system', parts: [{ text: 'ignored' }] },
+          { role: 'model', parts: [{ text: 'leading model ignored' }] },
+          { role: 'user', parts: [{ text: 'orphaned user 1' }] },
+          { role: 'user', parts: [{ text: 'paired user 2' }] },
+          { role: 'model', parts: [{ text: 'valid reply 2' }, { text: 123 }] },
+          { role: 'model', parts: [{ text: 'consecutive model ignored' }] },
+          { role: 'user', parts: [] },
+          { role: 'user', parts: [{ text: 'aborted mid-stream user' }] },
+          { role: 'model', parts: [{ text: '' }] },
+          { role: 'user', parts: [{ text: 'dangling trailing user' }] },
+        ],
+      })
+    );
+
+    const loaded = loadSessionState();
+    expect(loaded?.history).toEqual([
+      { role: 'user', parts: [{ text: 'paired user 2' }] },
+      { role: 'model', parts: [{ text: 'valid reply 2' }] },
+    ]);
+  });
+
+  it('falls back to globalThis.sessionStorage when window is undefined', () => {
+    const fallbackStorage = createMemoryStorage();
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('sessionStorage', fallbackStorage);
+
+    const sample = makeSampleSession();
+    saveSessionState(sample);
+
+    expect(fallbackStorage.getItem(STORAGE_KEY)).not.toBeNull();
+    expect(loadSessionState()).toEqual(sample);
+
+    clearSessionState();
+    expect(fallbackStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
 });

@@ -38,6 +38,7 @@ describe('parseArtifacts', () => {
     const result = parseArtifacts(input);
 
     expect(result.hasArtifacts).toBe(true);
+    expect(result.streamingSection).toBe('skill');
     expect(result.conversational).toBe('Here is your optimized setup for preventing 429 errors.');
     expect(result.prompt).toBe('Summarize the policy concisely.');
     expect(result.code).toContain('async def analyze_document(query: str):');
@@ -51,6 +52,7 @@ describe('parseArtifacts', () => {
     const result = parseArtifacts(input);
 
     expect(result.hasArtifacts).toBe(false);
+    expect(result.streamingSection).toBe('preamble');
     expect(result.conversational).toBe(input);
     expect(result.prompt).toBe('');
     expect(result.code).toBe('');
@@ -221,7 +223,51 @@ describe('parseArtifacts', () => {
     const chunk2 = `${chunk1}\nBe concise.\n\n## 2. Optimized Code\n\`\`\`python\nasync def run():`;
     const parsed2 = parseArtifacts(chunk2);
     expect(parsed2.hasArtifacts).toBe(true);
+    expect(parsed2.streamingSection).toBe('code');
     expect(parsed2.prompt).toBe('Be concise.');
     expect(parsed2.code).toBe('```python\nasync def run():');
+  });
+
+  it('tracks streamingSection accurately across empty, preamble, and all five artifact sections', () => {
+    expect(parseArtifacts('').streamingSection).toBeNull();
+    expect(parseArtifacts('   \n\t\r\n  ').streamingSection).toBeNull();
+
+    expect(parseArtifacts('Working on your request...').streamingSection).toBe('preamble');
+    expect(parseArtifacts('Intro\n\n## 1. Optimized Prompt\nBe brief.').streamingSection).toBe(
+      'prompt'
+    );
+    expect(
+      parseArtifacts('## 1. Optimized Prompt\nP\n## 2. Optimized Code\n```python\npass\n```')
+        .streamingSection
+    ).toBe('code');
+    expect(
+      parseArtifacts('## 3. 429 Error Reduction Report ##\nDetails here.').streamingSection
+    ).toBe('report');
+    expect(parseArtifacts('## 4. requirements.txt\ngoogle-genai').streamingSection).toBe(
+      'requirements'
+    );
+    expect(parseArtifacts('## 5. Skill Files\n```markdown\n# Skill\n```').streamingSection).toBe(
+      'skill'
+    );
+
+    // Headings inside fenced code blocks must not alter streamingSection
+    const fencedHeading = [
+      '## 3. 429 Error Reduction Report',
+      '```markdown',
+      '## 5. Skill Files',
+      '```',
+    ].join('\n');
+    expect(parseArtifacts(fencedHeading).streamingSection).toBe('report');
+  });
+
+  it('matches headings in linear time without ReDoS on pathological trailing whitespace', () => {
+    const adversarialLine = `## a${' '.repeat(50_000)}!`;
+    const start = performance.now();
+    const result = parseArtifacts(adversarialLine);
+    const elapsedMs = performance.now() - start;
+
+    expect(result.hasArtifacts).toBe(false);
+    expect(result.streamingSection).toBe('preamble');
+    expect(elapsedMs).toBeLessThan(50);
   });
 });

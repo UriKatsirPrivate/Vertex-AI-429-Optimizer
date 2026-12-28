@@ -57,6 +57,47 @@ describe('extractPrimaryCode', () => {
     expect(extractPrimaryCode('  import os\nprint(1)  \n')).toBe('import os\nprint(1)');
     expect(extractPrimaryCode('   ')).toBe('');
   });
+
+  it('extracts tilde-fenced code blocks including nested fences', () => {
+    const single = [
+      'Example:',
+      '~~~python',
+      'def fetch():',
+      '    return 1',
+      '~~~',
+    ].join('\n');
+    expect(extractPrimaryCode(single)).toBe('def fetch():\n    return 1');
+
+    const nested = [
+      '~~~~markdown',
+      '# Outer',
+      '~~~python',
+      'print("inner tilde")',
+      '~~~',
+      '```python',
+      'print("inner backtick")',
+      '```',
+      '~~~~',
+    ].join('\n');
+    expect(extractPrimaryCode(nested)).toBe(
+      ['# Outer', '~~~python', 'print("inner tilde")', '~~~', '```python', 'print("inner backtick")', '```'].join(
+        '\n'
+      )
+    );
+  });
+
+  it('handles unclosed streaming fences for both backticks and tildes', () => {
+    const unclosedBacktick = 'Intro\n```python\nasync def stream():\n    return 1';
+    expect(extractPrimaryCode(unclosedBacktick)).toBe('async def stream():\n    return 1');
+
+    const unclosedTilde = 'Intro\n~~~python\nasync def stream():\n    return 2';
+    expect(extractPrimaryCode(unclosedTilde)).toBe('async def stream():\n    return 2');
+  });
+
+  it('rejects CommonMark backtick fence openers whose info string contains backticks', () => {
+    const inlineTicks = '```inline `code` example\nnot a fenced block';
+    expect(extractPrimaryCode(inlineTicks)).toBe(inlineTicks);
+  });
 });
 
 describe('computeLineDiff', () => {

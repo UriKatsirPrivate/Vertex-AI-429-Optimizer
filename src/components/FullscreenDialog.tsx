@@ -1,14 +1,8 @@
+import type React from 'react';
 import { useEffect, useId, useRef } from 'react';
-import {
-  Terminal,
-  FileCode,
-  FileText,
-  BookOpen,
-  Layers,
-  Lightbulb,
-  X,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 import type { Artifacts, ArtifactTab } from '../types';
+import { ARTIFACT_TABS, getNextTabIndex } from '../lib/tabs';
 import { ArtifactContent } from './ArtifactContent';
 
 export interface FullscreenDialogProps {
@@ -20,19 +14,6 @@ export interface FullscreenDialogProps {
   onSelectTab: (tab: ArtifactTab) => void;
   onRequestClose: () => void;
 }
-
-const FULLSCREEN_TABS: {
-  id: ArtifactTab;
-  label: string;
-  Icon: typeof Terminal;
-}[] = [
-  { id: 'prompt', label: 'Optimized Prompt', Icon: Terminal },
-  { id: 'code', label: 'Optimized Code', Icon: FileCode },
-  { id: 'report', label: '429 Report', Icon: FileText },
-  { id: 'skill', label: 'Skill', Icon: BookOpen },
-  { id: 'integration', label: 'Integration Guide', Icon: Layers },
-  { id: 'tips', label: 'Prompt Tips', Icon: Lightbulb },
-];
 
 export function FullscreenDialog({
   tab,
@@ -83,31 +64,24 @@ export function FullscreenDialog({
     event: React.KeyboardEvent<HTMLButtonElement>,
     currentIndex: number
   ) => {
-    let nextIndex: number | null = null;
-
-    if (event.key === 'ArrowRight') {
-      nextIndex = (currentIndex + 1) % FULLSCREEN_TABS.length;
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex =
-        (currentIndex - 1 + FULLSCREEN_TABS.length) % FULLSCREEN_TABS.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = FULLSCREEN_TABS.length - 1;
-    }
+    const nextIndex = getNextTabIndex(
+      currentIndex,
+      event.key,
+      ARTIFACT_TABS.length
+    );
 
     if (nextIndex !== null) {
       event.preventDefault();
-      const nextTab = FULLSCREEN_TABS[nextIndex].id;
+      const nextTab = ARTIFACT_TABS[nextIndex].id;
       onSelectTab(nextTab);
       tabRefs.current[nextTab]?.focus();
     }
   };
 
-  const activeMeta = tab
-    ? FULLSCREEN_TABS.find((item) => item.id === tab) ?? null
+  const tabMeta = tab
+    ? ARTIFACT_TABS.find((item) => item.id === tab) ?? null
     : null;
-  const ActiveIcon = activeMeta?.Icon;
+  const ActiveIcon = tabMeta?.Icon;
 
   return (
     <dialog
@@ -124,7 +98,7 @@ export function FullscreenDialog({
           {ActiveIcon && (
             <ActiveIcon className="w-4 h-4 text-blue-400" aria-hidden="true" />
           )}
-          <span>{activeMeta?.label ?? 'Artifact View'}</span>
+          <span>{tabMeta?.fullscreenLabel ?? 'Artifact View'}</span>
         </h1>
 
         <div
@@ -132,7 +106,7 @@ export function FullscreenDialog({
           aria-label="Fullscreen artifact tabs"
           className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto"
         >
-          {FULLSCREEN_TABS.map(({ id, label, Icon }, index) => {
+          {ARTIFACT_TABS.map(({ id, label, Icon }, index) => {
             const isSelected = tab === id;
             return (
               <button

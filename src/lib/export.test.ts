@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Artifacts } from '../types';
 import {
+  DEFAULT_ZIP_FILENAME,
   buildExportFiles,
   createZipBlob,
   createZipBytes,
@@ -86,13 +87,13 @@ function parseStoreZip(bytes: Uint8Array): ParsedZipEntry[] {
 }
 
 describe('buildExportFiles', () => {
-  it('filters empty artifacts and strips code fences for code, requirements, and skill', () => {
+  it('exports all populated artifacts including 429_report.md and strips code fences', () => {
     const artifacts: Artifacts = {
       code: 'Intro text\n```python\nasync def run():\n    return 42\n```',
       requirements: '```text\ngoogle-genai\ntenacity\n```',
       skill: '```markdown\n---\nname: 429-opt\n---\n# Skill\n```',
       prompt: '  Summarize concisely.  ',
-      report: '   ',
+      report: '  ## Smart Retries\nExponential backoff with jitter.  ',
     };
 
     const files = buildExportFiles(artifacts, '\n# Integration Guide\nUse ADC.\n');
@@ -102,7 +103,22 @@ describe('buildExportFiles', () => {
       { name: 'requirements.txt', content: 'google-genai\ntenacity' },
       { name: 'SKILL.md', content: '---\nname: 429-opt\n---\n# Skill' },
       { name: 'optimized_prompt.md', content: 'Summarize concisely.' },
+      { name: '429_report.md', content: '## Smart Retries\nExponential backoff with jitter.' },
       { name: 'integration_guide.md', content: '# Integration Guide\nUse ADC.' },
+    ]);
+  });
+
+  it('omits whitespace-only artifact sections', () => {
+    const artifacts: Artifacts = {
+      code: '   ',
+      requirements: '',
+      skill: '\n\t',
+      prompt: 'Prompt only',
+      report: '   ',
+    };
+
+    expect(buildExportFiles(artifacts, '  ')).toEqual([
+      { name: 'optimized_prompt.md', content: 'Prompt only' },
     ]);
   });
 
@@ -162,11 +178,35 @@ describe('createZipBytes & createZipBlob', () => {
     expect(parsed[2].content).toBe('---\nname: optimizer\n---\n');
   });
 
-  it('sanitizes traversal segments in ZIP entry names', () => {
-    const zipBytes = createZipBytes([{ name: '../../etc/passwd', content: 'safe' }]);
+  it('sanitizes traversal segments, backslashes, null bytes, and empty/dot ZIP entry names', () => {
+    const zipBytes = createZipBytes([
+      { name: '../../etc/passwd', content: 'traversal' },
+      { name: 'dir\\nested\\script.py', content: 'backslash' },
+      { name: 'clean\0name.txt', content: 'nullbyte' },
+      { name: './../..///', content: 'dots' },
+      { name: '   ', content: 'empty' },
+    ]);
     const parsed = parseStoreZip(zipBytes);
-    expect(parsed[0].name).toBe('etc/passwd');
-    expect(parsed[0].content).toBe('safe');
+    expect(parsed.map((entry) => entry.name)).toEqual([
+      'etc/passwd',
+      'dir/nested/script.py',
+      'cleanname.txt',
+      'file.txt',
+      'file.txt',
+    ]);
+    expect(parsed.map((entry) => entry.content)).toEqual([
+      'traversal',
+      'backslash',
+      'nullbyte',
+      'dots',
+      'empty',
+    ]);
+  });
+
+  it('creates a valid empty 22-byte EOCD archive for createZipBytes([])', () => {
+    const zipBytes = createZipBytes([]);
+    expect(zipBytes.length).toBe(22);
+    expect(parseStoreZip(zipBytes)).toEqual([]);
   });
 
   it('wraps ZIP bytes cleanly in a Blob with application/zip MIME type', async () => {
@@ -186,5 +226,78 @@ describe('createZipBytes & createZipBlob', () => {
   it('no-ops cleanly in non-DOM environments for download helpers', () => {
     expect(() => downloadTextFile('test.txt', 'hello')).not.toThrow();
     expect(() => downloadZipBundle([{ name: 'a.txt', content: 'b' }])).not.toThrow();
+  });
+
+  describe('DOM download helpers', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it('sanitizes filenames, uses DEFAULT_ZIP_FILENAME, clicks/removes anchor, and revokes object URLs', () => {
+      vi.useFakeTimers();
+
+      const createdAnchors: Array<{
+        href: string;
+        download: string;
+        rel: string;
+        style: { display: string };
+        click: ReturnType<typeof vi.fn>;
+        remove: ReturnType<typeof vi.fn>;
+      }> = [];
+
+      const appendChild = vi.fn();
+      vi.stubGlobal('document', {
+        createElement: vi.fn(() => {
+          const anchor = {
+            href: '',
+            download: '',
+            rel: '',
+            style: { display: '' },
+            click: vi.fn(),
+            remove: vi.fn(),
+          };
+          createdAnchors.push(anchor);
+          return anchor;
+        }),
+        body: { appendChild },
+      });
+
+      const createObjectURL = vi
+        .spyOn(URL, 'createObjectURL')
+        .mockReturnValueOnce('blob:text-url')
+        .mockReturnValueOnce('blob:zip-url')
+        .mockReturnValueOnce('blob:fallback-url');
+      const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+      downloadTextFile('../dir\\my\0file\r\n.txt', 'hello world');
+      downloadZipBundle([{ name: 'a.txt', content: 'b' }]);
+      downloadTextFile('   ', 'fallback name');
+
+      expect(createObjectURL).toHaveBeenCalledTimes(3);
+      expect(appendChild).toHaveBeenCalledTimes(3);
+
+      expect(createdAnchors[0].href).toBe('blob:text-url');
+      expect(createdAnchors[0].download).toBe('.._dir_my_file__.txt');
+      expect(createdAnchors[0].rel).toBe('noopener');
+      expect(createdAnchors[0].click).toHaveBeenCalledOnce();
+      expect(createdAnchors[0].remove).toHaveBeenCalledOnce();
+
+      expect(DEFAULT_ZIP_FILENAME).toBe('vertex-ai-429-optimizer-artifacts.zip');
+      expect(createdAnchors[1].href).toBe('blob:zip-url');
+      expect(createdAnchors[1].download).toBe(DEFAULT_ZIP_FILENAME);
+      expect(createdAnchors[1].click).toHaveBeenCalledOnce();
+      expect(createdAnchors[1].remove).toHaveBeenCalledOnce();
+
+      expect(createdAnchors[2].download).toBe('download.txt');
+
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+      expect(revokeObjectURL).toHaveBeenNthCalledWith(1, 'blob:text-url');
+      expect(revokeObjectURL).toHaveBeenNthCalledWith(2, 'blob:zip-url');
+      expect(revokeObjectURL).toHaveBeenNthCalledWith(3, 'blob:fallback-url');
+    });
   });
 });

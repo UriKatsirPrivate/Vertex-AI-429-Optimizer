@@ -13,6 +13,22 @@ set -euo pipefail
 # Usage:
 #   ./deploy.sh
 #   GOOGLE_CLOUD_PROJECT="your-gcp-project-id" DEPLOY_REGION="us-west1" ./deploy.sh
+#
+# Configurable environment variables:
+#   GOOGLE_CLOUD_PROJECT         GCP project ID (default: active gcloud project)
+#   GOOGLE_CLOUD_LOCATION        Vertex AI location (default: global)
+#   DEPLOY_REGION                Cloud Run region (default: us-west1)
+#   DEPLOY_SERVICE               Cloud Run service name (default: vertex-ai-429-optimizer)
+#   DEPLOY_SERVICE_ACCOUNT       Service account email (default: vertex-ai-429-optimizer@${PROJECT}.iam.gserviceaccount.com)
+#   DEPLOY_CPU                   Cloud Run vCPU allocation (default: 1)
+#   DEPLOY_MEMORY                Cloud Run memory limit (default: 512Mi)
+#   DEPLOY_MIN_INSTANCES         Minimum Cloud Run instances (default: 0)
+#   DEPLOY_MAX_INSTANCES         Maximum Cloud Run instances (default: 10)
+#   DEPLOY_CONCURRENCY           Max concurrent requests per instance (default: 40)
+#   DEPLOY_TIMEOUT               Request timeout in seconds (default: 300)
+#   DEPLOY_INGRESS               Cloud Run ingress setting (default: internal-and-cloud-load-balancing)
+#   DEPLOY_ALLOW_UNAUTHENTICATED Allow unauthenticated access: true/false (default: true)
+#   TRUST_PROXY_HOPS             Express trust-proxy hop count (default: 2 behind External Cloud Load Balancer + Cloud Run; set 1 for direct Cloud Run access)
 
 PROJECT="${GOOGLE_CLOUD_PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}"
 if [[ -z "${PROJECT}" || "${PROJECT}" == "(unset)" ]]; then
@@ -65,6 +81,7 @@ MAX_INSTANCES="${DEPLOY_MAX_INSTANCES:-10}"
 CONCURRENCY="${DEPLOY_CONCURRENCY:-40}"
 TIMEOUT="${DEPLOY_TIMEOUT:-300}"
 INGRESS="${DEPLOY_INGRESS:-internal-and-cloud-load-balancing}"
+TRUST_PROXY_HOPS="${TRUST_PROXY_HOPS:-2}"
 
 # Set DEPLOY_ALLOW_UNAUTHENTICATED=false for private deployments (e.g., behind
 # Cloud IAP or an IAM-authenticated Cloud Load Balancer).
@@ -87,4 +104,4 @@ gcloud run deploy "${SERVICE}" \
   --max-instances "${MAX_INSTANCES}" \
   --concurrency "${CONCURRENCY}" \
   --timeout "${TIMEOUT}" \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION}"
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS}"

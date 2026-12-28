@@ -6,6 +6,8 @@ export interface ExportFile {
   content: string;
 }
 
+export const DEFAULT_ZIP_FILENAME = 'vertex-ai-429-optimizer-artifacts.zip';
+
 const LOCAL_FILE_HEADER_SIGNATURE = 0x04034b50;
 const CENTRAL_DIRECTORY_HEADER_SIGNATURE = 0x02014b50;
 const END_OF_CENTRAL_DIRECTORY_SIGNATURE = 0x06054b50;
@@ -183,11 +185,7 @@ export function createZipBytes(files: ExportFile[]): Uint8Array {
 
 export function createZipBlob(files: ExportFile[]): Blob {
   const bytes = createZipBytes(files);
-  const buffer = bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength
-  ) as ArrayBuffer;
-  return new Blob([buffer], { type: 'application/zip' });
+  return new Blob([bytes.buffer as ArrayBuffer], { type: 'application/zip' });
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -222,7 +220,7 @@ export function downloadTextFile(filename: string, content: string): void {
 
 export function downloadZipBundle(
   files: ExportFile[],
-  zipName = 'vertex-ai-429-optimized.zip'
+  zipName = DEFAULT_ZIP_FILENAME
 ): void {
   const blob = createZipBlob(files);
   triggerBlobDownload(blob, zipName);

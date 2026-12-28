@@ -47,6 +47,7 @@ const shutdown = (signal: NodeJS.Signals) => {
     }
     process.exit(0);
   });
+  server.closeIdleConnections?.();
 };
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

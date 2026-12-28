@@ -1,11 +1,15 @@
 import type React from 'react';
 import { useRef, useState } from 'react';
 import { Send, Upload, AlertCircle } from 'lucide-react';
+import {
+  MAX_TEXT_CHARS,
+  WARN_TEXT_CHARS,
+  getCharCountClass,
+  formatInitialRequestMessage,
+} from '../lib/constants';
 import { EXAMPLE_PRESETS } from '../lib/presets';
 import { ToggleSwitch } from './ToggleSwitch';
 
-const WARN_CHARS = 80_000;
-const MAX_CHARS = 100_000;
 const MAX_UPLOAD_BYTES = 500_000;
 const ALLOWED_EXTENSIONS = /\.(py|txt)$/i;
 
@@ -15,6 +19,7 @@ export interface InitialFormProps {
   selectedPresetId: string;
   enableModelFallback: boolean;
   enableRegionalRouting: boolean;
+  fallbackModel: string | null;
   isGenerating: boolean;
   onSelectPreset: (presetId: string) => void;
   onPromptChange: (value: string) => void;
@@ -24,18 +29,13 @@ export interface InitialFormProps {
   onSubmit: () => void;
 }
 
-function getCharCountClass(length: number): string {
-  if (length > MAX_CHARS) return 'text-red-400 font-medium';
-  if (length > WARN_CHARS) return 'text-amber-400';
-  return 'text-gray-500';
-}
-
 export function InitialForm({
   initialPrompt,
   initialCode,
   selectedPresetId,
   enableModelFallback,
   enableRegionalRouting,
+  fallbackModel,
   isGenerating,
   onSelectPreset,
   onPromptChange,
@@ -53,10 +53,21 @@ export function InitialForm({
   );
   const selectValue = matchedPreset ? matchedPreset.id : 'custom';
 
-  const combinedChars = initialPrompt.length + initialCode.length;
-  const isOverCombinedLimit = combinedChars > MAX_CHARS;
+  const formattedRequestLength = formatInitialRequestMessage(
+    initialPrompt,
+    initialCode,
+    enableModelFallback,
+    enableRegionalRouting
+  ).length;
+  const isOverCombinedLimit = formattedRequestLength > MAX_TEXT_CHARS;
+  const isNearCombinedLimit =
+    !isOverCombinedLimit && formattedRequestLength > WARN_TEXT_CHARS;
   const isEmpty = !initialPrompt.trim() && !initialCode.trim();
   const canSubmit = !isEmpty && !isOverCombinedLimit && !isGenerating;
+
+  const fallbackDescription = fallbackModel
+    ? `Degrades to ${fallbackModel} when the primary model is rate-limited.`
+    : 'Degrades to a secondary model tier when the primary model is rate-limited.';
 
   const handlePresetChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const presetId = e.target.value;
@@ -73,7 +84,7 @@ export function InitialForm({
 
     if (file.size > MAX_UPLOAD_BYTES) {
       setUploadError(
-        'Selected file exceeds the 100,000 character limit. Please choose a smaller file.'
+        'Selected file exceeds the 500 KB upload size limit. Please choose a smaller file.'
       );
       return;
     }
@@ -84,9 +95,9 @@ export function InitialForm({
         setUploadError('Could not read file contents as text.');
         return;
       }
-      if (reader.result.length > MAX_CHARS) {
+      if (reader.result.length > MAX_TEXT_CHARS) {
         setUploadError(
-          `File has ${reader.result.length.toLocaleString()} characters, exceeding the 100,000 character limit.`
+          `File has ${reader.result.length.toLocaleString()} characters, exceeding the ${MAX_TEXT_CHARS.toLocaleString()} character limit.`
         );
         return;
       }
@@ -138,7 +149,10 @@ export function InitialForm({
   };
 
   return (
-    <form onSubmit={handleFormSubmit} className="flex flex-col gap-4 h-full min-h-0">
+    <form
+      onSubmit={handleFormSubmit}
+      className="flex flex-col gap-4 h-full min-h-0"
+    >
       {/* Top Bar: Load Example Preset */}
       <div className="flex items-center gap-2 shrink-0">
         <label
@@ -154,9 +168,7 @@ export function InitialForm({
           title={matchedPreset?.description ?? 'Custom inputs'}
           className="flex-1 min-w-0 bg-gray-800 text-gray-200 text-xs rounded-lg px-2.5 py-2 border border-gray-700 focus:outline-none focus:border-blue-500 transition-colors"
         >
-          {selectValue === 'custom' && (
-            <option value="custom">Custom</option>
-          )}
+          {selectValue === 'custom' && <option value="custom">Custom</option>}
           {EXAMPLE_PRESETS.map((preset) => (
             <option key={preset.id} value={preset.id}>
               {preset.label}
@@ -291,7 +303,7 @@ export function InitialForm({
 
         <ToggleSwitch
           label="Model Fallback"
-          description="Degrades to gemini-4-hydrogen when the primary model is rate-limited."
+          description={fallbackDescription}
           checked={enableModelFallback}
           onChange={(e) => onModelFallbackChange(e.target.checked)}
           className="w-full"
@@ -306,15 +318,27 @@ export function InitialForm({
         />
       </div>
 
+      {isNearCombinedLimit && (
+        <p
+          role="status"
+          className="text-xs text-amber-400 shrink-0 tabular-nums"
+        >
+          Approaching request limit ({formattedRequestLength.toLocaleString()} /{' '}
+          {MAX_TEXT_CHARS.toLocaleString()} chars including formatting).
+        </p>
+      )}
+
       {isOverCombinedLimit && (
         <p
           role="alert"
-          className="flex items-center gap-1.5 text-xs text-red-400 shrink-0"
+          className="flex items-center gap-1.5 text-xs text-red-400 shrink-0 tabular-nums"
         >
           <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>
-            Combined inputs exceed the 100,000 character limit (
-            {combinedChars.toLocaleString()} / 100,000).
+            Formatted request exceeds the {MAX_TEXT_CHARS.toLocaleString()}{' '}
+            character limit ({formattedRequestLength.toLocaleString()} /{' '}
+            {MAX_TEXT_CHARS.toLocaleString()} —{' '}
+            {(formattedRequestLength - MAX_TEXT_CHARS).toLocaleString()} over).
           </span>
         </p>
       )}

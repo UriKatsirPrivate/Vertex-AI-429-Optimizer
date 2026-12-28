@@ -1,30 +1,12 @@
 import { useState, useRef, useEffect } from 'react';
 import { Copy, Check, AlertCircle } from 'lucide-react';
+import { extractPrimaryCode } from '../lib/diff';
 
 export interface CopyButtonProps {
   text: string;
   mode?: 'code' | 'raw';
   label?: string;
   className?: string;
-}
-
-function extractCopyText(text: string, mode: 'code' | 'raw'): string {
-  if (mode === 'raw') {
-    return text.trim();
-  }
-
-  const fenceRegex = /```[^\r\n]*\r?\n([\s\S]*?)```/g;
-  const blocks: string[] = [];
-  let match: RegExpExecArray | null;
-
-  while ((match = fenceRegex.exec(text)) !== null) {
-    const content = match[1].trim();
-    if (content) {
-      blocks.push(content);
-    }
-  }
-
-  return blocks.length > 0 ? blocks.join('\n\n') : text.trim();
 }
 
 export function CopyButton({
@@ -35,11 +17,15 @@ export function CopyButton({
 }: CopyButtonProps) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
     };
   }, []);
@@ -50,16 +36,22 @@ export function CopyButton({
       timerRef.current = null;
     }
 
-    const textToCopy = extractCopyText(text, mode);
+    const textToCopy = mode === 'code' ? extractPrimaryCode(text) : text.trim();
 
+    let nextStatus: 'copied' | 'error' = 'copied';
     try {
       await navigator.clipboard.writeText(textToCopy);
-      setStatus('copied');
     } catch {
-      setStatus('error');
+      nextStatus = 'error';
     }
 
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    setStatus(nextStatus);
     timerRef.current = setTimeout(() => {
+      if (!isMountedRef.current) return;
       setStatus('idle');
       timerRef.current = null;
     }, 2000);

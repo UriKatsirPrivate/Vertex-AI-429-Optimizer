@@ -1,8 +1,45 @@
 import { Artifacts } from '../types';
+import { extractPrimaryCode } from './diff';
+import {
+  isFenceClose,
+  matchFenceOpen,
+  normalizeNewlines,
+  type FenceState,
+} from './markdown';
 
 export const DEFAULT_MODEL = 'gemini-helium';
 export const FALLBACK_MODEL = 'gemini-4-hydrogen';
 export const AVAILABLE_MODELS = ['gemini-helium', 'gemini-4-hydrogen'] as const;
+
+export const MAX_TEXT_CHARS = 100_000;
+export const WARN_TEXT_CHARS = 80_000;
+
+export function getCharCountClass(length: number): string {
+  if (length > MAX_TEXT_CHARS) return 'text-red-400 font-medium';
+  if (length > WARN_TEXT_CHARS) return 'text-amber-400';
+  return 'text-gray-500';
+}
+
+export function formatInitialRequestMessage(
+  prompt: string,
+  code: string,
+  enableModelFallback: boolean,
+  enableRegionalRouting: boolean
+): string {
+  return `Inputs Provided by User:
+
+User Prompt:
+${prompt || 'None provided.'}
+
+Sample Code:
+${code || 'None provided.'}
+
+Configuration Preferences:
+- Model Fallback: ${enableModelFallback ? 'ENABLED' : 'DISABLED'}
+- Regional Routing: ${enableRegionalRouting ? 'ENABLED' : 'DISABLED'}
+
+Please ensure the generated code and report strictly follow these configuration preferences. If a feature is DISABLED, do NOT include it in the optimized code.`;
+}
 
 export const PROMPT_TIPS_MD = `# Prompt Engineering for Rate Limit Resilience
 
@@ -188,42 +225,36 @@ const NON_ENTRYPOINT_HELPER_RE =
 const PREFERRED_ENTRYPOINT_RE = /(?:analyze|process|generate|query|run|call)/i;
 
 function extractPythonSource(code: string): string {
-  const normalized = code.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const normalized = normalizeNewlines(code);
   const lines = normalized.split('\n');
 
   const pythonBlocks: string[] = [];
   const unlabeledBlocks: string[] = [];
   let hasAnyFencedBlock = false;
 
-  let activeFence: { char: '`' | '~'; length: number; lang: string; lines: string[] } | null = null;
+  const pushBlock = (lang: string, blockLines: string[]) => {
+    const blockContent = blockLines.join('\n');
+    if (lang === 'python' || lang === 'py') {
+      pythonBlocks.push(blockContent);
+    } else if (lang === '') {
+      unlabeledBlocks.push(blockContent);
+    }
+  };
+
+  let activeFence: { fence: FenceState; lang: string; lines: string[] } | null = null;
 
   for (const line of lines) {
     if (activeFence === null) {
-      const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const info = openMatch[2].trim();
-        const char = marker[0] as '`' | '~';
-        if (!(char === '`' && info.includes('`'))) {
-          hasAnyFencedBlock = true;
-          const lang = info.split(/\s+/)[0]?.toLowerCase() ?? '';
-          activeFence = { char, length: marker.length, lang, lines: [] };
-          continue;
-        }
+      const opened = matchFenceOpen(line);
+      if (opened !== null) {
+        hasAnyFencedBlock = true;
+        const lang = opened.info.split(/\s+/)[0]?.toLowerCase() ?? '';
+        activeFence = { fence: opened, lang, lines: [] };
+        continue;
       }
     } else {
-      const closePattern =
-        activeFence.char === '`'
-          ? new RegExp(`^[ ]{0,3}\`{${activeFence.length},}[ \\t]*$`)
-          : new RegExp(`^[ ]{0,3}~{${activeFence.length},}[ \\t]*$`);
-
-      if (closePattern.test(line)) {
-        const blockContent = activeFence.lines.join('\n');
-        if (activeFence.lang === 'python' || activeFence.lang === 'py') {
-          pythonBlocks.push(blockContent);
-        } else if (activeFence.lang === '') {
-          unlabeledBlocks.push(blockContent);
-        }
+      if (isFenceClose(line, activeFence.fence)) {
+        pushBlock(activeFence.lang, activeFence.lines);
         activeFence = null;
         continue;
       }
@@ -234,12 +265,7 @@ function extractPythonSource(code: string): string {
 
   // Handle streaming/unclosed fenced block gracefully
   if (activeFence !== null) {
-    const blockContent = activeFence.lines.join('\n');
-    if (activeFence.lang === 'python' || activeFence.lang === 'py') {
-      pythonBlocks.push(blockContent);
-    } else if (activeFence.lang === '') {
-      unlabeledBlocks.push(blockContent);
-    }
+    pushBlock(activeFence.lang, activeFence.lines);
   }
 
   if (pythonBlocks.length > 0) {
@@ -255,6 +281,16 @@ function extractPythonSource(code: string): string {
   return normalized;
 }
 
+/**
+ * Infers the primary Python entrypoint function from generated code.
+ *
+ * In Python modules, lower-level helper utilities are conventionally defined before
+ * the higher-level orchestrating function that invokes them, so among non-helper
+ * top-level definitions (and preferred entrypoint names), the *last* match is
+ * chosen. If every public top-level definition matches `NON_ENTRYPOINT_HELPER_RE`
+ * (e.g., a script exposing only `def main()`), `publicDefs[0]` is used as the
+ * final fallback so the integration guide still imports a real symbol.
+ */
 function extractEntrypointFunction(code: string | undefined): ExtractedFunction {
   if (!code || !code.trim()) {
     return DEFAULT_ENTRYPOINT;
@@ -296,9 +332,10 @@ function extractEntrypointFunction(code: string | undefined): ExtractedFunction 
 export const generateIntegrationGuide = (artifacts: Artifacts | null): string => {
   const { name: functionName, isAsync } = extractEntrypointFunction(artifacts?.code);
 
-  const requirementsText = artifacts?.requirements?.trim()
-    ? artifacts.requirements.replace(/```[a-zA-Z0-9_-]*\r?\n?/g, '').replace(/```/g, '').trim()
-    : 'google-genai\ntenacity\nnest-asyncio';
+  const cleanedRequirements = artifacts?.requirements?.trim()
+    ? extractPrimaryCode(artifacts.requirements).trim()
+    : '';
+  const requirementsText = cleanedRequirements || 'google-genai\ntenacity\nnest-asyncio';
 
   return `# Integration Guide: Productionizing Your Optimized Gemini App
 

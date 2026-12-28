@@ -12,12 +12,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { Message, StreamingSection } from '../types';
+import { MAX_TEXT_CHARS, getCharCountClass } from '../lib/constants';
 import { REFINEMENT_CHIPS } from '../lib/presets';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
-const MAX_FOLLOWUP_CHARS = 100_000;
 const SHOW_COUNT_THRESHOLD = 50_000;
-const WARN_CHARS = 80_000;
 
 export interface ChatPanelProps {
   messages: Message[];
@@ -91,12 +90,8 @@ export function ChatPanel({
     (msg) => msg.role === 'model' && !msg.isError && msg.text.trim().length > 0
   );
 
-  const isOverLimit = input.length > MAX_FOLLOWUP_CHARS;
-  const charCountClass = isOverLimit
-    ? 'text-red-400 font-medium'
-    : input.length > WARN_CHARS
-      ? 'text-amber-400'
-      : 'text-gray-500';
+  const isOverLimit = input.length > MAX_TEXT_CHARS;
+  const charCountClass = getCharCountClass(input.length);
 
   return (
     <>
@@ -118,7 +113,10 @@ export function ChatPanel({
 
         {messages.map((msg) => {
           const isWaitingForFirstChunk =
-            msg.role === 'model' && msg.text === '' && isGenerating;
+            msg.role === 'model' &&
+            msg.text === '' &&
+            !msg.isError &&
+            isGenerating;
 
           const bubbleClasses =
             msg.role === 'user'
@@ -352,7 +350,7 @@ export function ChatPanel({
 
         {input.length > SHOW_COUNT_THRESHOLD && (
           <div className={`mt-1 text-right text-[11px] tabular-nums ${charCountClass}`}>
-            {input.length.toLocaleString()} / {MAX_FOLLOWUP_CHARS.toLocaleString()} chars
+            {input.length.toLocaleString()} / {MAX_TEXT_CHARS.toLocaleString()} chars
           </div>
         )}
       </div>

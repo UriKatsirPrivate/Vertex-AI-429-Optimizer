@@ -1,3 +1,10 @@
+import {
+  isFenceClose,
+  matchFenceOpen,
+  normalizeNewlines,
+  type FenceState,
+} from './markdown';
+
 export interface DiffLine {
   type: 'equal' | 'add' | 'remove';
   text: string;
@@ -14,10 +21,6 @@ export interface DiffResult {
 
 const MAX_LCS_LINES = 1500;
 
-function normalizeNewlines(value: string): string {
-  return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-}
-
 function splitLines(value: string): string[] {
   const normalized = normalizeNewlines(value);
   if (normalized.length === 0) {
@@ -27,33 +30,27 @@ function splitLines(value: string): string[] {
 }
 
 /**
- * Extracts all backtick-fenced code blocks joined by `\n\n`,
+ * Extracts all CommonMark fenced code blocks (backtick or tilde) joined by `\n\n`,
  * or returns `markdownOrCode.trim()` when no fenced blocks are present.
- * Tracks fence lengths so nested triple-backtick blocks inside longer fences
- * (e.g. ````markdown ... ````) are preserved intact.
+ * Tracks fence characters and lengths so nested blocks inside longer fences
+ * (e.g. ````markdown ... ```` or `~~~~markdown ... ~~~~`) are preserved intact.
  */
 export function extractPrimaryCode(markdownOrCode: string): string {
   const normalized = normalizeNewlines(markdownOrCode);
   const lines = normalized.split('\n');
   const blocks: string[] = [];
 
-  let activeFence: { length: number; lines: string[] } | null = null;
+  let activeFence: { fence: FenceState; lines: string[] } | null = null;
 
   for (const line of lines) {
     if (activeFence === null) {
-      const openMatch = line.match(/^[ ]{0,3}(`{3,})([^\n]*)$/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const info = openMatch[2];
-        // CommonMark: backtick fence info strings cannot contain backticks.
-        if (!info.includes('`')) {
-          activeFence = { length: marker.length, lines: [] };
-          continue;
-        }
+      const opened = matchFenceOpen(line);
+      if (opened !== null) {
+        activeFence = { fence: opened, lines: [] };
+        continue;
       }
     } else {
-      const closePattern = new RegExp(`^[ ]{0,3}\`{${activeFence.length},}[ \\t]*$`);
-      if (closePattern.test(line)) {
+      if (isFenceClose(line, activeFence.fence)) {
         blocks.push(activeFence.lines.join('\n'));
         activeFence = null;
         continue;
@@ -165,7 +162,7 @@ export function computeLineDiff(before: string, after: string): DiffResult {
       }
     } else {
       const cols = n + 1;
-      const dp = new Uint32Array((m + 1) * cols);
+      const dp = new Uint16Array((m + 1) * cols);
 
       for (let i = m - 1; i >= 0; i--) {
         const rowOffset = i * cols;
