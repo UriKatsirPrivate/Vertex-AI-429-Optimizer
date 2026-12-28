@@ -1,7 +1,17 @@
 node_modules
 dist
+dist-server
 .git
+.github
 .env
 .env.*
 !.env.example
 *.log
+.DS_Store
+run.sh
+setup-data-sharing.sh
+deploy.sh
+articles
+*.md
+**/*.test.ts
+coverage

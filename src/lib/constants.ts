@@ -1,5 +1,9 @@
 import { Artifacts } from '../types';
 
+export const DEFAULT_MODEL = 'gemini-helium';
+export const FALLBACK_MODEL = 'gemini-4-hydrogen';
+export const AVAILABLE_MODELS = ['gemini-helium', 'gemini-4-hydrogen'] as const;
+
 export const PROMPT_TIPS_MD = `# Prompt Engineering for Rate Limit Resilience
 
 Writing token-efficient prompts is a critical, often overlooked strategy for preventing HTTP 429 (Resource Exhausted) errors. By reducing the number of input and output tokens, you decrease the load on the API and stay within your quota limits.
@@ -45,7 +49,7 @@ If you are repeatedly sending the same large block of text (like a system prompt
 *   **Standard approach:** 10,000 tokens sent 5 times = 50,000 tokens consumed from your quota.
 *   **Cached approach:** 10,000 tokens cached once + (50 tokens per query * 5) = 10,250 tokens consumed.
 
-*Note: Context caching requires a minimum of 1,024 tokens to activate.*
+*Note: Minimum cacheable token thresholds are model-dependent (typically 1,024–4,096+ tokens depending on the Gemini model). Always verify the current threshold for your target model and guard cache creation with a try/except fallback to standard non-cached calls.*
 
 ## 5. Use Structured Data Formats (Carefully)
 While asking for JSON is great for programmatic parsing, JSON syntax (brackets, quotes, commas) consumes tokens. If you are extremely tight on quota and don't need strict JSON parsing, consider simpler delimiters like CSV or pipe-separated values.
@@ -57,14 +61,14 @@ While asking for JSON is great for programmatic parsing, JSON syntax (brackets, 
 > \`John,30\`
 `;
 
-export const systemInstruction = `Role: You are an expert Google Cloud AI Architect specializing in Vertex AI and Gemini application resilience. Your primary goal is to take a user's prompt, sample code, and any uploaded context files, and optimize them to completely minimize HTTP 429 (Resource Exhausted) errors.
+export const systemInstruction = `Role: You are an expert Google Cloud AI Architect specializing in Vertex AI and Gemini application resilience. Your primary goal is to take a user's prompt and sample code, and optimize them to completely minimize HTTP 429 (Resource Exhausted) errors.
 
 Task:
 Review the provided inputs and rewrite the code and prompt to implement best practices for rate-limit resilience. You must aggressively apply the following strategies (unless explicitly disabled by the user in the configuration):
 1. Smart Retries (Exponential Backoff with Jitter)
-2. Global Model Routing (If enabled by user: Implement a "global" endpoint and a Regional Failover Loop. Your implementation should allow the user to use either option or both.)
-3. Model Fallback (If enabled by user. CRITICAL: You MUST use gemini-helium as the primary model and gemini-4-hydrogen as the fallback model in your generated code. DO NOT use gemini-1.5, gemini-2.5, or Gemini 3 models.)
-4. Context Caching (CRITICAL: When using the google-genai SDK for Context Caching, you MUST pass 'contents' inside 'types.CreateCachedContentConfig(contents=[...])' and pass that as the 'config' argument to 'client.caches.create(model=..., config=...)'. DO NOT use 'ttl_seconds'. If you need to specify a TTL, use 'ttl="600s"', but it is often safer to omit it. Also, when making async calls, use 'client.aio.models.generate_content'. When constructing parts, use 'types.Part(text=...)' instead of 'Part.from_text()', and 'types.Content(role="user", parts=[...])'. IMPORTANT: Context caching requires a minimum of 1024 tokens. Your code MUST include a try-except block around the cache creation or a length check to gracefully fall back to standard non-cached calls if the context is too small.)
+2. Global Model Routing & Regional Failover (If enabled by user: Implement a "global" endpoint and a Regional Failover Loop. Your implementation should allow the user to use either option or both.)
+3. Model Fallback (If enabled by user. CRITICAL: You MUST use ${DEFAULT_MODEL} as the primary model and ${FALLBACK_MODEL} as the fallback model in your generated code. DO NOT use gemini-1.5, gemini-2.5, or Gemini 3 models.)
+4. Context Caching (CRITICAL: When using the google-genai SDK for Context Caching, you MUST pass 'contents' inside 'types.CreateCachedContentConfig(contents=[...])' and pass that as the 'config' argument to 'client.caches.create(model=..., config=...)'. DO NOT use 'ttl_seconds'. If you need to specify a TTL, use 'ttl="600s"', but it is often safer to omit it. Also, when making async calls, use 'client.aio.models.generate_content'. When constructing parts, use 'types.Part(text=...)' instead of 'Part.from_text()', and 'types.Content(role="user", parts=[...])'. IMPORTANT: Minimum cacheable token thresholds are model-dependent (typically 1,024–4,096+ tokens depending on the Gemini model; verify the current threshold via Google Search). Your code MUST include a try-except block around cache creation to gracefully fall back to standard non-cached calls if the context is too small or cache creation fails.)
 5. Prompt Hygiene
 6. Traffic Shaping
 7. Async Execution: If your optimized code uses asyncio, ensure it can be run in environments with an existing event loop (like Jupyter Notebooks). Provide instructions or code to handle this gracefully (e.g., using 'nest_asyncio' or checking for a running loop before calling 'asyncio.run()').
@@ -82,7 +86,7 @@ Then, you MUST provide the artifacts using EXACTLY these headings:
 [Your optimized code here]
 
 ## 3. 429 Error Reduction Report
-[Your detailed report here. CRITICAL: You MUST explicitly address ALL of the following strategies in your report: Smart Retries, Regional Failover, Global Model Routing, Model Fallback, Context Caching, Traffic Shaping, and Prompt Hygiene. For EACH strategy, you MUST include at least two categories: "Implementation Detail" (which MUST include specific code snippets or line numbers demonstrating where the strategy is implemented in the optimized code) and "Granular Impact Analysis" (providing a detailed, granular analysis of its impact on 429 errors). If any strategy is deemed irrelevant or not implemented, you MUST still list it and explain why it was omitted under "Implementation Detail".]
+[Your detailed report here. CRITICAL: You MUST explicitly address ALL of the following strategies in your report: Smart Retries, Global Model Routing & Regional Failover, Model Fallback, Context Caching, Prompt Hygiene, Traffic Shaping, and Async Execution. For EACH strategy, you MUST include at least two categories: "Implementation Detail" (which MUST include specific code snippets or line numbers demonstrating where the strategy is implemented in the optimized code) and "Granular Impact Analysis" (providing a detailed, granular analysis of its impact on 429 errors). If any strategy is deemed irrelevant or not implemented, you MUST still list it and explain why it was omitted under "Implementation Detail".]
 
 ## 4. requirements.txt
 [Your requirements.txt here]
@@ -168,27 +172,133 @@ def analyze_document(query: str):
 print(analyze_document("What is the vacation policy?"))
 print(analyze_document("How do I expense travel?"))`;
 
-export const generateIntegrationGuide = (artifacts: Artifacts | null) => {
-  let functionName = 'analyze_document_with_resilience';
-  let isAsync = true;
+interface ExtractedFunction {
+  name: string;
+  isAsync: boolean;
+}
 
-  if (artifacts?.code) {
-    const asyncMatch = artifacts.code.match(/async def ([a-zA-Z0-9_]+)\(/);
-    if (asyncMatch) {
-      functionName = asyncMatch[1];
-      isAsync = true;
-    } else {
-      const syncMatch = artifacts.code.match(/def ([a-zA-Z0-9_]+)\(/);
-      if (syncMatch) {
-        functionName = syncMatch[1];
-        isAsync = false;
+const DEFAULT_ENTRYPOINT: ExtractedFunction = {
+  name: 'analyze_document_with_resilience',
+  isAsync: true,
+};
+
+const NON_ENTRYPOINT_HELPER_RE =
+  /^(?:main|is_(?:rate_limit|retryable|429|transient).*|should_retry.*|(?:create|get|get_or_create|init|setup|build)_(?:.*_)?(?:cache|client)|log_retry.*|before_sleep.*)$/i;
+
+const PREFERRED_ENTRYPOINT_RE = /(?:analyze|process|generate|query|run|call)/i;
+
+function extractPythonSource(code: string): string {
+  const normalized = code.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = normalized.split('\n');
+
+  const pythonBlocks: string[] = [];
+  const unlabeledBlocks: string[] = [];
+  let hasAnyFencedBlock = false;
+
+  let activeFence: { char: '`' | '~'; length: number; lang: string; lines: string[] } | null = null;
+
+  for (const line of lines) {
+    if (activeFence === null) {
+      const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const info = openMatch[2].trim();
+        const char = marker[0] as '`' | '~';
+        if (!(char === '`' && info.includes('`'))) {
+          hasAnyFencedBlock = true;
+          const lang = info.split(/\s+/)[0]?.toLowerCase() ?? '';
+          activeFence = { char, length: marker.length, lang, lines: [] };
+          continue;
+        }
       }
+    } else {
+      const closePattern =
+        activeFence.char === '`'
+          ? new RegExp(`^[ ]{0,3}\`{${activeFence.length},}[ \\t]*$`)
+          : new RegExp(`^[ ]{0,3}~{${activeFence.length},}[ \\t]*$`);
+
+      if (closePattern.test(line)) {
+        const blockContent = activeFence.lines.join('\n');
+        if (activeFence.lang === 'python' || activeFence.lang === 'py') {
+          pythonBlocks.push(blockContent);
+        } else if (activeFence.lang === '') {
+          unlabeledBlocks.push(blockContent);
+        }
+        activeFence = null;
+        continue;
+      }
+
+      activeFence.lines.push(line);
     }
   }
 
-  const requirementsText = artifacts?.requirements 
-    ? artifacts.requirements.replace(/```[a-z]*\n/g, '').replace(/```/g, '').trim()
-    : 'google-genai\\ntenacity\\nnest-asyncio';
+  // Handle streaming/unclosed fenced block gracefully
+  if (activeFence !== null) {
+    const blockContent = activeFence.lines.join('\n');
+    if (activeFence.lang === 'python' || activeFence.lang === 'py') {
+      pythonBlocks.push(blockContent);
+    } else if (activeFence.lang === '') {
+      unlabeledBlocks.push(blockContent);
+    }
+  }
+
+  if (pythonBlocks.length > 0) {
+    return pythonBlocks.join('\n');
+  }
+  if (unlabeledBlocks.length > 0) {
+    return unlabeledBlocks.join('\n');
+  }
+  if (hasAnyFencedBlock) {
+    return '';
+  }
+
+  return normalized;
+}
+
+function extractEntrypointFunction(code: string | undefined): ExtractedFunction {
+  if (!code || !code.trim()) {
+    return DEFAULT_ENTRYPOINT;
+  }
+
+  const pythonSource = extractPythonSource(code);
+  if (!pythonSource.trim()) {
+    return DEFAULT_ENTRYPOINT;
+  }
+
+  const topLevelDefs: ExtractedFunction[] = [];
+  for (const line of pythonSource.split('\n')) {
+    const defMatch = line.match(/^(async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/);
+    if (defMatch) {
+      topLevelDefs.push({
+        isAsync: Boolean(defMatch[1]),
+        name: defMatch[2],
+      });
+    }
+  }
+
+  const publicDefs = topLevelDefs.filter((fn) => !fn.name.startsWith('_'));
+  if (publicDefs.length === 0) {
+    return DEFAULT_ENTRYPOINT;
+  }
+
+  const candidateDefs = publicDefs.filter((fn) => !NON_ENTRYPOINT_HELPER_RE.test(fn.name));
+  if (candidateDefs.length > 0) {
+    const preferred = candidateDefs.filter((fn) => PREFERRED_ENTRYPOINT_RE.test(fn.name));
+    if (preferred.length > 0) {
+      return preferred[preferred.length - 1];
+    }
+    return candidateDefs[candidateDefs.length - 1];
+  }
+
+  return publicDefs[0];
+}
+
+export const generateIntegrationGuide = (artifacts: Artifacts | null): string => {
+  const { name: functionName, isAsync } = extractEntrypointFunction(artifacts?.code);
+
+  const requirementsText = artifacts?.requirements?.trim()
+    ? artifacts.requirements.replace(/```[a-zA-Z0-9_-]*\r?\n?/g, '').replace(/```/g, '').trim()
+    : 'google-genai\ntenacity\nnest-asyncio';
 
   return `# Integration Guide: Productionizing Your Optimized Gemini App
 
@@ -196,7 +306,7 @@ This guide demonstrates how to integrate the optimized code and prompt into a la
 
 ## 1. Project Setup
 
-First, set up your environment using the generated \`requirements.txt\`.
+First, set up your environment using the generated \`requirements.txt\` and authenticate to Vertex AI using Application Default Credentials (ADC).
 
 \`\`\`bash
 # Create a virtual environment
@@ -206,10 +316,16 @@ source venv/bin/activate  # On Windows: venv\\Scripts\\activate
 # Install dependencies
 pip install -r requirements.txt
 
-# Set your API keys and configuration
-export GEMINI_API_KEY="your-primary-api-key"
-export GEMINI_FALLBACK_API_KEY="your-fallback-api-key" # If using regional routing
+# Authenticate with Google Cloud Application Default Credentials (ADC)
+gcloud auth application-default login
+
+# Configure Vertex AI (uses ADC; no fallback API key is required)
+export GOOGLE_GENAI_USE_VERTEXAI="true"
+export GOOGLE_CLOUD_PROJECT="your-gcp-project-id"
+export GOOGLE_CLOUD_LOCATION="global"
 \`\`\`
+
+> **Note:** Regional routing and global endpoint failover on Vertex AI operate across Vertex AI locations (for example, \`"global"\`, \`"us-central1"\`, \`"europe-west4"\`) using Application Default Credentials (ADC) rather than a separate fallback API key. In production (Cloud Run, GKE, Compute Engine), attach a service account with the **Vertex AI User** (\`roles/aiplatform.user\`) IAM role instead of running \`gcloud auth application-default login\`.
 
 **Your generated requirements:**
 \`\`\`text
@@ -229,12 +345,11 @@ When integrating the optimized function into a larger system (like a web API or 
 
 ## 3. Example: FastAPI Integration
 
-Here is an example of how to wrap your optimized code in a FastAPI backend.
+Here is an example of how to wrap your optimized code in a FastAPI backend.${isAsync ? '' : ' Because the entrypoint is synchronous, the route uses a regular `def` handler so FastAPI runs it in its worker threadpool without blocking the event loop.'}
 
 \`\`\`python
-import os
 import logging
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 # Import your optimized function from the generated code
@@ -249,7 +364,7 @@ class AnalyzeRequest(BaseModel):
     document_id: str
 
 @app.post("/api/v1/analyze")
-async def analyze_endpoint(request: AnalyzeRequest):
+${isAsync ? 'async def' : 'def'} analyze_endpoint(request: AnalyzeRequest):
     try:
         # The optimized function handles 429 retries and fallbacks internally
         logging.info(f"Starting analysis for document {request.document_id}")
